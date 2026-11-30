@@ -183,7 +183,7 @@ rather than `changed`.
 
 `0` ok · `1` crash · `2` bad usage · `3` blocked · `4` zero ads · `5` the
 content was never obtained (a navigation timeout, a dead proxy, a refused
-remote endpoint, or a served page with ads in its payload that parsed to zero
+remote endpoint, the browser closing mid-run — `stop_reason: browser_closed`, or a served page with ads in its payload that parsed to zero
 rows — `stop_reason: parser_found_nothing`) · `6` partial. Every run writes `<out>.meta.json` beside its output
 with `status`, `stop_reason` and **which** pages failed by number. A failed
 run writes no sidecar and leaves the previous good output in place — a run

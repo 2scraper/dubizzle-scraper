@@ -84,6 +84,7 @@ and the price is AED for every visitor.
 """
 
 import argparse
+import functools
 import logging
 import queue
 import re
@@ -177,6 +178,11 @@ class PageOutcome:
     # Served with ads in the payload, parsed to zero rows: our failure, not
     # an empty listing. See page_flow.failure_reason.
     parse_failed: bool = False
+    # The browser itself went away while this page was being read (the
+    # remote session closed, or local Chromium died). A transport failure,
+    # so it is also load_failed: exit 5 before any row, exit 6 with the rows
+    # of earlier pages kept.
+    browser_closed: bool = False
 
     @property
     def ok(self) -> bool:
@@ -732,6 +738,32 @@ def _parse_for_mode(html: str, url: str, args, page_num: int = 1) -> List:
     return parse_products(html, url, page=page_num, category=args.category)
 
 
+def _browser_closed_is_a_failed_page(fetch):
+    """Record a browser that went away as a failed page instead of a crash.
+
+    Playwright raises TargetClosedError from whichever page call comes next
+    once the browser is gone (wait_for_timeout, content, query_selector_all,
+    goto, evaluate), and before this it escaped as a crash: exit 1, with
+    every row of the earlier pages thrown away. It is a transport failure
+    like a navigation timeout, so it ends the same way: exit 5 before any
+    row, exit 6 with the earlier pages' rows written.
+    """
+    @functools.wraps(fetch)
+    def guarded(session, args, pool, page_num: int, url: str) -> PageOutcome:
+        try:
+            return fetch(session, args, pool, page_num, url)
+        except PWError as e:
+            if not page_flow.browser_gone(e):
+                raise
+            logger.error("The browser closed while reading page %d (%s) — "
+                         "stopping here; rows from earlier pages are kept.",
+                         page_num, type(e).__name__)
+            return PageOutcome(page_num=page_num, url=url, load_failed=True,
+                               browser_closed=True)
+    return guarded
+
+
+@_browser_closed_is_a_failed_page
 def _fetch_one_page(session, args, pool, page_num: int, url: str) -> PageOutcome:
     """Fetch and parse one page. Retries, rotations and debug dumps live here.
 
@@ -799,6 +831,8 @@ def _fetch_one_page(session, args, pool, page_num: int, url: str) -> PageOutcome
                 # catching only the latter lets it escape as a traceback,
                 # which is the likeliest failure the first time anyone points
                 # --proxy-file at a real list.
+                if page_flow.browser_gone(e):
+                    raise  # no retry on this browser can help
                 reason = _proxy_failure(e)
                 if reason:
                     exit_failed = reason
@@ -1213,6 +1247,8 @@ def _fetch_pages_concurrently(args, pool, specs, concurrency: int):
                                                   page_num, url)
                         with results_lock:
                             results.append(outcome)
+                        if outcome.browser_closed:
+                            break  # this worker's browser is gone
                         if outcome.ok and not outcome.products:
                             logger.info("[%s] page %d returned no rows — "
                                         "treating that as the end of the listing "
@@ -1382,6 +1418,15 @@ def scrape(args) -> int:
                         url = (planned[page_num - 1] if planned else
                                _next_url_from_page(session.page, args, page_num))
                         time.sleep(args.delay)
+        except PWError as e:
+            # Between pages (planning pages 2..N, reading the next link): the
+            # pages already read are kept and the run is partial, not a crash.
+            if not page_flow.browser_gone(e):
+                raise
+            logger.error("The browser closed between pages (%s) — stopping "
+                         "here; rows from earlier pages are kept.",
+                         type(e).__name__)
+            stop_reason = "browser_closed"
         finally:
             if session is not None:
                 session.close()
