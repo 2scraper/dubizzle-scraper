@@ -16,6 +16,13 @@ user would notice, the release notes say so first.
 - Docker: the image installs `libatomic1` before Playwright. Recent Playwright releases' Node driver needs it to run `playwright install` at all, and the slim base image does not ship it, so the image build failed.
 - CI only: the scheduled canary now starts at 07:47 UTC (Mondays) instead of 06:23, so canaries that share one Scraping Browser profile no longer start at the same time and lock each other out.
 
+### Fixed
+
+- **A browser that closes mid-run no longer crashes the run or throws away its rows.**
+  > Behaviour change: such a run now exits **6** (partial, the rows of earlier pages written, the page in flight named in `pages_failed`) or **5** (no row yet), with `stop_reason: browser_closed`, instead of **1** (crash).
+
+  Measured 2026-11-30 by killing the local Chromium during a page's readiness wait: Playwright's `TargetClosedError` escaped from the wait and the run ended with a traceback. The Playwright engine now records a closed browser as a failed page, through the same partial-run path as a navigation timeout. A page that is only navigating is still retried as before.
+
 ## [0.2.0] — 2026-10-15
 
 > **Behaviour change:** `--retries 0` is now a usage error (exit 2). It used

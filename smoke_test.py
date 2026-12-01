@@ -3472,6 +3472,149 @@ def test_engine_fetch_paths(skips):
     return ok
 
 
+def _gone(type_name, message):
+    """An exception shaped like a closed browser's (class name and text
+    measured 2026-11-27 by killing a local Chromium under each driver)."""
+    return type(type_name, (Exception,), {})(message)
+
+
+def _run_closing(mod, close_on, pages, tmp):
+    """Playwright's scrape() with the browser faked: page 1 is the captured
+    motors listing, and the browser goes away after navigation `close_on`,
+    raising TargetClosedError from every page call as the real driver does
+    (measured with a killed Chromium: it came out of the readiness wait).
+    Returns (exit code or the exception that escaped, output prefix, what
+    the run printed)."""
+    from playwright._impl._errors import TargetClosedError
+    html, url, _ = fx("motors_p1")
+    navs = [0]
+
+    def alive():  # and it stays dead: a later navigation fails too
+        if close_on and navs[0] >= close_on:
+            raise TargetClosedError("Page.wait_for_timeout: Target page, "
+                                    "context or browser has been closed")
+
+    class Page(_AnyCall):
+        def __init__(self):
+            self.url = url
+
+        def goto(self, target, **kw):
+            alive()
+            navs[0] += 1
+            self.url = target
+            return type("R", (), {"status": 200})()
+
+        def content(self):
+            alive()
+            return html
+
+        def wait_for_timeout(self, ms):
+            alive()
+
+        def query_selector_all(self, selector):
+            alive()
+            return [_AnyCall()] * 200
+
+    class Session(_FakeSession):
+        def __init__(self, *a, **kw):
+            super().__init__()
+            self.page, self.remote = Page(), False
+
+        def relaunch(self):
+            pass
+
+    saved = (mod.sync_playwright, mod._BrowserSession)
+    argv = sys.argv
+    out = os.path.join(tmp, "o")
+    try:
+        mod.sync_playwright = lambda: _FakePlaywright()
+        mod._BrowserSession = Session
+        sys.argv = ["x", "--url", url, "--pages", str(pages), "--out", out,
+                    "--retries", "1", "--retry-delay", "0", "--delay", "0"]
+        printed = io.StringIO()
+        with redirect_stdout(printed), redirect_stderr(io.StringIO()):
+            args = mod.parse_args()
+            try:
+                return mod.scrape(args), out, printed.getvalue()
+            except Exception as e:  # noqa: BLE001 — the crash IS the finding
+                return "raised %s" % type(e).__name__, out, printed.getvalue()
+    finally:
+        sys.argv = argv
+        mod.sync_playwright, mod._BrowserSession = saved
+
+
+def test_browser_gone_classifier():
+    """What counts as a closed browser: each driver's measured shape, and
+    none of the errors a page raises while it is only navigating."""
+    group("a closed browser is told apart from a busy page")
+    ok = True
+    for name, (t, m) in (
+            ("playwright", ("TargetClosedError", "Page.wait_for_timeout: Target "
+                            "page, context or browser has been closed")),
+            ("pyppeteer", ("NetworkError", "Protocol Error (Runtime.callFunctionOn): "
+                           "Session closed. Most likely the page has been closed.")),
+            ("selenium", ("InvalidSessionIdException", "Message: invalid session id"))):
+        ok &= check("browser_gone recognises %s's closed browser" % name,
+                    page_flow.browser_gone(_gone(t, m)))
+    for t, m in (("Error", "Page.content: Unable to retrieve content because "
+                           "the page is navigating and changing the content."),
+                 ("NetworkError", "Execution context was destroyed, most likely "
+                                  "because of a navigation."),
+                 ("Error", "Page.goto: net::ERR_CONNECTION_CLOSED"),
+                 ("TimeoutError", "Timeout 60000ms exceeded.")):
+        ok &= check("browser_gone leaves %r alone" % m[:40],
+                    not page_flow.browser_gone(_gone(t, m)))
+    return ok
+
+
+def test_a_browser_that_closes_mid_run(skips):
+    """The browser going away mid-run (the remote Scraping Browser closing
+    the session, or local Chromium dying) is a transport failure: exit 6
+    with the rows of earlier pages written, or exit 5 before any row. Under
+    Playwright it used to escape as a crash: exit 1, rows thrown away."""
+    group("a browser that closes mid-run")
+    ok = True
+    try:
+        import playwright_scraper as mod
+    except ImportError as e:
+        skips.append("browser closed mid-run (%s)" % e)
+        return ok
+    page1_rows = len(fx_rows("motors_p1"))
+    for close_on, want in ((2, 6), (1, 5)):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out, printed = _run_closing(mod, close_on, 3, tmp)
+            label = "browser closed on page %d" % close_on
+            ok &= check("%s: exit %s (got %s)" % (label, want, rc), rc == want)
+            ok &= check("%s: the run names browser_closed as its reason"
+                        % label, "(browser_closed)" in printed)
+            if want == 6:
+                try:
+                    meta = json.load(open(out + ".meta.json"))
+                except (OSError, ValueError):
+                    meta = {}
+                ok &= check("%s: sidecar stop_reason browser_closed (got %s)"
+                            % (label, meta.get("stop_reason")),
+                            meta.get("stop_reason") == "browser_closed")
+                rows = (json.load(open(out + ".json"))
+                        if os.path.exists(out + ".json") else [])
+                ok &= check("%s: page 1's %d rows are written (got %d)"
+                            % (label, page1_rows, len(rows)),
+                            page1_rows and len(rows) == page1_rows)
+                ok &= check("%s: page 2 is named as failed (%s)"
+                            % (label, meta.get("pages_failed")),
+                            meta.get("pages_failed") == [2])
+                ok &= check("%s: status partial" % label,
+                            meta.get("status") == "partial")
+            else:
+                ok &= check("%s: nothing written" % label,
+                            not os.path.exists(out + ".json"))
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, _, _ = _run_closing(mod, 0, 1, tmp)
+        ok &= check("the same fake with the browser alive exits 0 (got %s)"
+                    % rc, rc == 0)
+    return ok
+
+
 def test_writes_are_atomic():
     """A failed write must leave the previous good file whole, and a
     successful one must not leave a 0600 file or a stray temp file."""
@@ -3562,6 +3705,8 @@ def main() -> int:
     ok &= test_status_reaches_the_classifier()
     ok &= test_parser_failure_is_not_an_empty_listing()
     ok &= test_engine_fetch_paths(skips)
+    ok &= test_browser_gone_classifier()
+    ok &= test_a_browser_that_closes_mid_run(skips)
 
     print()
     if _failures:
