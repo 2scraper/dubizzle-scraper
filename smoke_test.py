@@ -282,6 +282,64 @@ def test_price_parsing():
 # ---------------------------------------------------------------------------
 # Rows: VALUES on real fixtures, not coverage
 # ---------------------------------------------------------------------------
+def test_motors_attributes_without_details_v2():
+    group("motors attributes when the site drops details_v2")
+    ok = True
+    # On 2026-12-02 every motors hit (75 of 75 over three pages) came without
+    # `details_v2`, and year, kilometers and attributes went null on all 78
+    # rows of a run still reported complete. Every hit still carried
+    # `details`, the same data keyed by label. Strip `details_v2` from a real
+    # page, exactly as the site did, and require the same values back.
+    html, url, _ = fx("motors_p1")
+    before = {r.sku: r for r in parse_products(html, url, page=1)}
+    m = re.search(r'(<script id="__NEXT_DATA__"[^>]*>)(.*?)(</script>)', html, re.S)
+    data = json.loads(m.group(2))
+    stripped = [0]
+
+    def drop(node):
+        if isinstance(node, dict):
+            if node.pop("details_v2", None) is not None:
+                stripped[0] += 1
+            for value in node.values():
+                drop(value)
+        elif isinstance(node, list):
+            for value in node:
+                drop(value)
+
+    drop(data)
+    html2 = html[:m.start(2)] + json.dumps(data) + html[m.end(2):]
+    after = {r.sku: r for r in parse_products(html2, url, page=1)}
+    ok &= check("the fixture had details_v2 to strip (%d hits)" % stripped[0],
+                stripped[0] > 0)
+    ok &= check("the same rows come back", set(after) == set(before) and after)
+    ok &= check("year and kilometers survive, as the same ints",
+                all(after[s].year == before[s].year is not None
+                    and after[s].kilometers == before[s].kilometers is not None
+                    for s in before))
+    def same(a, b):
+        # `details` carries price as the integer 13500 where `details_v2`
+        # wrote the string "13500.00": the same number, so compare as one.
+        if a == b:
+            return True
+        try:
+            return float(a) == float(b)
+        except (TypeError, ValueError):
+            return False
+
+    shared_differs = []
+    for sku, row in before.items():
+        new = after[sku].attributes or {}
+        for slug, value in (row.attributes or {}).items():
+            if slug in new and not same(new[slug], value):
+                shared_differs.append((sku, slug, value, new[slug]))
+    ok &= check("every slug both shapes carry has the same value (%d differ)"
+                % len(shared_differs), not shared_differs)
+    ok &= check("numbers and lists are written as details_v2 wrote them",
+                all(isinstance(v, str) for r in after.values()
+                    for v in (r.attributes or {}).values()))
+    return ok
+
+
 def test_listing_values():
     group("listing rows: pinned VALUES on every vertical, not coverage")
     ok = True
@@ -3667,6 +3725,7 @@ def main() -> int:
     ok &= test_retries_is_validated_in_every_entry_point()
     ok &= test_price_parsing()
     ok &= test_listing_values()
+    ok &= test_motors_attributes_without_details_v2()
     ok &= test_null_price_is_the_site_and_not_the_parser()
     ok &= test_jsonld_enrichment()
     ok &= test_dom_fallback_agrees_with_the_payload()

@@ -1105,6 +1105,23 @@ def _image(hit: dict) -> Optional[str]:
     return None
 
 
+def _detail_value(side: Any) -> Optional[str]:
+    """One language side of a `details` entry, as the string `details_v2` gave."""
+    if not isinstance(side, dict):
+        return None
+    raw = side.get("value")
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return str(int(raw)) if float(raw).is_integer() else str(raw)
+    if isinstance(raw, list):
+        parts = [_clean(p) for p in raw if isinstance(p, str)]
+        return ", ".join(p for p in parts if p) or None
+    if isinstance(raw, str):
+        return _clean(raw) or None
+    return None
+
+
 def _attributes(hit: dict) -> Optional[dict]:
     """Everything the vertical publishes about this ad, as {slug: value}.
 
@@ -1128,6 +1145,24 @@ def _attributes(hit: dict) -> Optional[dict]:
                     continue
                 slug = entry.get("slug") or entry.get("id")
                 value = _en(entry.get("value"))
+                if isinstance(slug, str) and slug and value:
+                    out[slug] = value
+    if not out:
+        # `details` — {label: {"en": {"label", "value"}, "ar": {...}, "slug"}}.
+        # Shipped beside `details_v2` until the site dropped `details_v2` from
+        # motors hits (seen 2026-12-02: 0 of 75 hits carried it), which left
+        # `year`, `kilometers` and `attributes` null on every row of a run
+        # still reported complete. Its values are not always strings: `year`
+        # and `kilometers` are numbers and feature groups are lists, so they
+        # are written the way `details_v2` wrote them ("2021", "A, B").
+        legacy = hit.get("details")
+        if isinstance(legacy, dict):
+            for entry in legacy.values():
+                if not isinstance(entry, dict):
+                    continue
+                slug = entry.get("slug")
+                value = (_detail_value(entry.get("en"))
+                         or _detail_value(entry.get("ar")))
                 if isinstance(slug, str) and slug and value:
                     out[slug] = value
     info = hit.get("property_info")
