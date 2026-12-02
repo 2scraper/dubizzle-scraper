@@ -20,6 +20,179 @@ Anything not measured is not claimed.
 
 ---
 
+## Example output
+
+A dealer's row from `sample_output.json`:
+
+```json
+{
+  "source": "dubizzle.com",
+  "scraped_at": "2026-09-14T14:09:57.408013+00:00",
+  "url": "https://dubai.dubizzle.com/motors/used-cars/nissan/patrol/2026/08/29/4896-pm-nismo-nissan-warranty-til-mar-2027-2-221---13dde2f0b7fe49c5a53b02517f0dbbe6/",
+  "sku": "/motors/used-cars/nissan/patrol/2026/08/29/4896-pm-nismo-nissan-warranty-til-mar-2027-2-221---13dde2f0b7fe49c5a53b02517f0dbbe6",
+  "title": "4,896 P.M | Nismo | Nissan Warranty til Mar 2027 | 0% Downpayment",
+  "brand": "Nissan",
+  "price": 249999.0,
+  "currency": "AED",
+  "original_price": null,
+  "discount_pct": null,
+  "rating": null,
+  "review_count": null,
+  "in_stock": true,
+  "image_url": "https://dbz-images.dubizzle.com/images/2026/08/29/b3baac760e694aa6bce15a69562845f6-.jpg?impolicy=dpv",
+  "category": "motors/used-cars/nissan/patrol",
+  "price_source": "next_data+jsonld",
+  "page": 1,
+  "position": 2,
+  "vertical": "motors",
+  "listing_id": 16958447,
+  "listing_uuid": "13dde2f0b7fe49c5a53b02517f0dbbe6",
+  "short_url": "https://dubizzle.com/s/DOBJJfV",
+  "city": "Dubai",
+  "location": "UAE > Dubai > Al Quoz",
+  "seller_name": "ALBA MOTORS L.L.C",
+  "seller_kind": "dealer",
+  "seller_id": 1505540,
+  "is_verified": true,
+  "is_premium": true,
+  "listing_kind": "organic",
+  "photos_count": 15,
+  "posted_at": "2026-08-29T13:05:35+00:00",
+  "bumped_at": "2026-09-14T13:56:04+00:00",
+  "payment_frequency": null,
+  "bedrooms": null,
+  "bathrooms": null,
+  "size_sqft": null,
+  "year": 2022,
+  "kilometers": 43000,
+  "attributes": {
+    "make_model_trim": "Nissan Patrol Nismo",
+    "interior_color": "Red",
+    "motors_trim": "Nismo",
+    "steering_side": "Left Hand",
+    "horsepower": "400 - 499 HP",
+    "exterior_color": "Grey",
+    "doors": "4 door",
+    "body_type": "SUV",
+    "no_of_cylinders": "8",
+    "fuel_type": "Petrol",
+    "year": "2022",
+    "seating_capacity": "7 Seater",
+    "regional_specs": "GCC Specs",
+    "kilometers": "43000",
+    "transmission_type": "Automatic Transmission",
+    "engine_capacity_cc": "4000+ cc",
+    "seller_type": "Dealer",
+    "exterior_features": "Sunroof",
+    "driver_assistance_and_safety": "Parking Sensors - Front, Parking Sensors - Rear",
+    "comfort_and_convenience": "Keyless Entry, Leather Seats, Keyless Start",
+    "warranty": "Yes",
+    "target_market": "UAE (can be exported)",
+    "entertainment_and_technology": "Navigation System, Apple CarPlay, Android Auto",
+    "price": "249999.00",
+    "badges": "Service History",
+    "make": "Nissan",
+    "model": "Patrol",
+    "agent": "ALBA MOTORS L.L.C"
+  }
+}
+```
+
+Full sample: [sample_output.json](sample_output.json) · 10 motors rows, 40 columns, collected 2026-09-14 through a UAE exit. A private owner's row has `seller_name` set to `null`; the site's promoted "Car of the Week" is the last row, marked `listing_kind: car_of_the_week`.
+
+## Requirements and access
+
+| | |
+|---|---|
+| Runtime | Python 3.9 or newer (CI runs the oldest and newest supported); Playwright with its Chromium (primary); pyppeteer or Selenium as alternatives — one engine per virtualenv |
+| Coverage | uae.dubizzle.com in English or Arabic: motors, property for rent and for sale, classifieds, jobs and community — price in AED, city, seller, posting dates, and on motors `year`, `kilometers` and the ad's attributes. Not the Bahrain, Oman, Egypt or Lebanon sites, which run another platform. See [Coverage and limitations](#coverage-and-limitations) |
+| Required for the documented scenario | **An exit in the UAE**: a 2Captcha Scraping Browser API profile with `country-ae` in `DUBIZZLE_CDP_ENDPOINT`, or a `region-ae` proxy. Imperva refused every exit outside the UAE (2026-09-14), and a Hetzner server again on 2026-12-02 (exit 3) |
+| Optional: 2Captcha Scraping Browser API | `--cdp-endpoint` with `country-ae`: the path every live run in this repository used. One live connection per profile, so `--concurrency` above 1 is refused with it |
+| Optional: a proxy | `--proxy` / `--proxy-file` with `region-ae`: the same exit, your own browser. A bigger pool of non-UAE addresses buys nothing |
+| Optional: 2Captcha Scraper API | `scraper_api_client.py` does **not** get in: four requests on 2026-09-14 got the refusal page, two of them routed through a `country-ae` session |
+| Optional: fingerprint | `--fingerprint` with one OS-family tag in `--fp-tags`; never together with `--cdp-endpoint` |
+| Captcha solving | Nothing to solve: across 17 captures and 5 live runs the site rendered no challenge to an anonymous visitor, and its refusal pages carry no widget |
+| Measured | 2026-09-14 through a UAE exit; the canary over a `country-ae` profile on 2026-12-02 (the fix now in commit `629b5a6`); a datacentre refusal the same day. See [Verification](#verification) |
+
+## Quick start
+
+```bash
+git clone https://github.com/2scraper/dubizzle-scraper
+cd dubizzle-scraper
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt -r requirements-playwright.txt
+python -m playwright install chromium
+cp .env.example .env      # put a country-ae Scraping Browser endpoint in DUBIZZLE_CDP_ENDPOINT
+
+python3 playwright_scraper.py \
+    --url 'https://uae.dubizzle.com/motors/used-cars/' \
+    --pages 1 --format both --out cars
+```
+
+One motors page is 25 ads plus the promoted "Car of the Week". Credentials
+go in `.env`, never on the command line.
+
+It writes three files to the current directory:
+
+* `cars.json` and `cars.csv` — one row per ad;
+* `cars.meta.json` — `status`, `stop_reason` and which pages failed by
+  number.
+
+If the run does not end with exit 0:
+
+* **exit 3, blocked** — the exit is not in the UAE, or Imperva refused it.
+  A refusal can be HTTP 200 ("Pardon Our Interruption"); the run decides
+  from the page carrying the site's own asset hosts. A first-fetch block
+  that clears on the automatic retry is normal here.
+* **exit 4, zero ads** — often a hub page: `/motors/` has no result grid,
+  `/motors/used-cars/` does.
+* **exit 5 or 6, not obtained or partial** — 5: the content was never
+  obtained (a navigation timeout, a dead proxy, a refused remote endpoint,
+  the browser closing mid-run, or a served page whose ads parsed to zero
+  rows — `parser_found_nothing`); 6: some pages came back and some did
+  not. See [Exit codes](#exit-codes).
+
+Setup, `.env` and exit codes for the whole family:
+[How to run the 2scraper scrapers](https://2captcha.com/h/how-to-run-2scraper-open-source-scrapers).
+
+## Coverage and limitations
+
+- **A UAE exit is required.** See
+  [The one thing to know first](#the-one-thing-to-know-first).
+- **The site's page count is a cap**: a motors listing of 34,619 ads
+  publishes 400 pages of 25, so narrow by emirate, make, price band or
+  year to reach the rest.
+- **A null price is often the site's answer**: jobs publish no salary
+  (0 of 25), community ads mostly quote on request (1 of 25).
+- **A rent is per period**; `payment_frequency` says which.
+- **`rating` and `review_count` are null on every row**: the site rates
+  sellers, not ads.
+- **The Bahrain, Oman, Egypt and Lebanon dubizzle sites are refused** with
+  that reason: they run the OLX platform.
+
+See [Traps that look like bugs](#traps-that-look-like-bugs).
+
+## Examples
+
+- [dubizzle scraper on 2scraper.com](https://2scraper.com/scrapers/dubizzle-scraper/) — what it collects, requirements and related scrapers on one page.
+- [How to run the 2scraper scrapers: setup, proxies, exit codes and access modes](https://2captcha.com/h/how-to-run-2scraper-open-source-scrapers) — installation, `.env`, `.meta.json` for the whole family.
+<!-- guide link when published -->
+
+Commands for property, electronics, Arabic and the site's own filters are
+under [Usage](#usage).
+
+## Verification
+
+| Date, commit | Check | Conditions | Result |
+|---|---|---|---|
+| 2026-12-02, `629b5a6` | Quick start install | a fresh virtualenv, Python 3.13, `requirements.txt` + `requirements-playwright.txt` (Playwright 1.65.3) | installs; every flag in the Quick start command is in `--help` |
+| 2026-12-02, `629b5a6` | Quick start through a UAE exit | — | not re-run in this pass: the documented scenario needs a paid `country-ae` profile; the canary below ran it |
+| 2026-12-02, `629b5a6` | The Quick start command with no UAE exit | a Hetzner datacentre address, no `.env` | Imperva refused it (889 bytes, none of the site's asset hosts): **exit 3**, nothing written — the documented refusal, not an empty result |
+| 2026-12-02, `629b5a6` | Offline suite | `smoke_test.py`, `.github/ci_checks.py --all` and `pytest`, core requirements only | passed |
+| 2026-12-02 | [Canary](https://github.com/2scraper/dubizzle-scraper/actions/workflows/canary.yml), run by hand | a GitHub runner over a `country-ae` Scraping Browser profile, three pages of used cars | on `c6c65bc`: 78 rows, complete, but `year`, `kilometers` and `attributes` empty on all of them — the site had stopped sending the field they were read from. With the fix now on `main` (run on its branch, `cb507ad`): **78 rows, every column floor passed** |
+| 2026-10-15 to 2026-11-30 | Canary, weekly | the same, needing the `DUBIZZLE_CDP_ENDPOINT` secret | red: the secret was not set, so those runs tested nothing. It was set on 2026-12-02 |
+| 2026-09-14 | Five live runs | a `country-ae` Scraping Browser profile (a UAE residential exit) | 273 rows over motors, property and classified, every `sku` unique; Arabic 26 of 26 with a brand. See [Measured on this site](#measured-on-this-site) |
+
 ## The one thing to know first
 
 **The exit address has to be in the UAE.** Imperva fronts this site and
@@ -486,7 +659,7 @@ to compare, not the positions.
 ## Testing
 
 ```bash
-python3 smoke_test.py        # 525 offline checks, no engine library needed
+python3 smoke_test.py        # offline checks, no engine library needed
 pytest                       # the same checks, wrapped as one test
 python3 env_config.py        # what config was picked up, without secrets
 python3 .github/ci_checks.py --all          # what CI runs
@@ -529,9 +702,64 @@ do with the site.
 
 ---
 
-## Guides
+## FAQ
 
-- [How to run the 2scraper scrapers: setup, proxies, exit codes and access modes](https://2captcha.com/h/how-to-run-2scraper-open-source-scrapers) — installation, `.env`, `.meta.json` for the whole family.
+### Does dubizzle have a public API?
+
+This repository does not use one. It reads the site's own server-rendered
+payload (`__NEXT_DATA__`), which carries every ad on every vertical, enriches
+it from the page's JSON-LD where the vertical publishes any, and falls back to
+the rendered tiles. See [Where the data actually is](#where-the-data-actually-is).
+
+### Is there a dubizzle scraper API?
+
+No hosted API: this is a command-line tool you run yourself, and one command
+writes the rows to JSON or CSV with a `.meta.json` file beside them that
+records whether the run completed. To run it on a schedule, put the
+[Quick start](#quick-start) command in cron or a CI job.
+
+### Is it legal to scrape dubizzle.com?
+
+This is not legal advice. Scraping public pages is permitted in many
+jurisdictions, but dubizzle's terms of use, copyright and data-protection law
+differ between countries. The tool reads public listing pages, does not log
+in, post or contact sellers, and keeps a `--delay` between requests. Keep the
+request rate low and do not collect personal data without a lawful basis.
+
+### Why does dubizzle block headless browsers or datacenter IPs?
+
+The exit's country decides, not the browser. Imperva fronts the site and, on
+2026-09-14, refused a European residential exit to curl and to headful
+Chrome alike, while headless Chromium on a UAE exit got the full catalogue;
+a Hetzner server was refused again on 2026-12-02. A refusal can be HTTP 200,
+so the run checks for the site's own asset hosts and reports exit 3, never an
+empty result.
+
+### How do I run the dubizzle scraper on a server?
+
+Put a `country-ae` Scraping Browser API endpoint in `DUBIZZLE_CDP_ENDPOINT`
+in `.env` and run the [Quick start](#quick-start) command: the browser runs
+remotely, so no display is needed. Give a scheduled job its own profile, since
+a profile allows one live connection and a shared one answers
+`profile_locked`. Branch on the exit code and on `status` in the `.meta.json`.
+
+### What fields does the scraper return?
+
+40 columns per ad, in the same order in JSON and CSV: the family prefix
+(`sku` — the ad's URL path — `title`, `brand`, `price`, `currency`,
+`image_url`, `category`, `price_source`, `page`, `position` and more), then
+`vertical`, `listing_id`, `city`, `location`, `seller_name`, `seller_kind`,
+`listing_kind`, `posted_at`, `payment_frequency`, `bedrooms`, `bathrooms`,
+`size_sqft`, `year`, `kilometers` and `attributes`. See
+[What comes out](#what-comes-out).
+
+### How often does it break when dubizzle.com changes?
+
+A weekly canary reads three pages of used cars over a `country-ae` profile
+and checks the rows, not only the exit code. On 2026-12-02 it caught the site
+dropping the field `year`, `kilometers` and `attributes` were read from — a
+complete run with three empty columns — and the fix, now on `main`, passed it
+with 78 rows. Fixes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## Related scrapers
 
