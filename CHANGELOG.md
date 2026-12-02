@@ -18,6 +18,7 @@ user would notice, the release notes say so first.
 
 ### Fixed
 
+- **Motors rows have their `year`, `kilometers` and `attributes` again.** On 2026-12-02 the site stopped sending `details_v2` on motors ads (0 of 75 over three pages), the only place the parser read them from, so all three columns were null on every row of a run that still reported `status: complete`; the weekly canary caught it on its column floors (0 of 78). The same data is still in each ad's `details`, which the parser now reads when `details_v2` is absent: on those three captured pages, 26 of 26 rows per page carry all three. Two differences from the old shape: `attributes.price` reads `13500` where it read `13500.00` (the site now sends a number), and there is no combined `make_model_trim` — `make`, `model` and `motors_trim` are there separately.
 - **A browser that closes mid-run no longer crashes the run or throws away its rows.**
   > Behaviour change: such a run now exits **6** (partial, the rows of earlier pages written, the page in flight named in `pages_failed`) or **5** (no row yet), with `stop_reason: browser_closed`, instead of **1** (crash).
 
