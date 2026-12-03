@@ -607,7 +607,7 @@ All 2026-09-14, through a UAE residential exit unless stated.
 | Asset-host references, served page vs refusal | 126–2,571 vs **0** |
 | Scroll rounds needed | none — captures taken with 0 scrolls matched those taken with 4 |
 | Block-page shapes seen | 1,160 B (HTTP 403) and 6,183 B (HTTP **200**) |
-| Offline checks | 525 |
+| Offline checks | all pass, offline; the count depends on which engine libraries are installed (core requirements only: engine groups are skipped, and CI's engine jobs cover them) |
 
 Everything except the DOM cross-check comes out of `__NEXT_DATA__`, which is
 in the first response and needs no JavaScript, so a readiness wait that times

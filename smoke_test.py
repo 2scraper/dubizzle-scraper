@@ -670,6 +670,42 @@ def test_pagination():
     ok &= check("total_pages never returns 0 for a caller about to divide by it",
                 total_pages(end_html, end_url) == 1)
 
+    # /en/ is a locale prefix exactly like /ar/: the site's own canonical
+    # links are /en/..., and an unstripped "en" made every vertical vanish.
+    for vert, kind_path in (("motors", "used-cars/"),
+                            ("property-for-rent", "residential/apartmentflat/"),
+                            ("property-for-sale", "apartmentflat/"),
+                            ("classified", "furniture-home-garden/")):
+        bare = "https://uae.dubizzle.com/%s/%s" % (vert, kind_path)
+        for loc in ("en", "EN", "ar"):
+            u = "https://uae.dubizzle.com/%s/%s/%s" % (loc, vert, kind_path)
+            ok &= check("/%s/ %s is a listing, same as the bare path" % (loc, vert),
+                        vertical_of(u) == vert and listing_kind(u) == "listing"
+                        and paginates_by_url(u)
+                        and page_flow.concurrency_refusal(u) is None)
+            ok &= check("/%s/ %s page 2 keeps the prefix and the filter" % (loc, vert),
+                        page_url(u + "?neighborhood=90", 2)
+                        == u + "?neighborhood=90&page=2")
+        ok &= check("%s: the bare path is unchanged" % vert,
+                    listing_kind(bare) == "listing" and vertical_of(bare) == vert)
+    ok &= check("the /en/ home page is still a home page, not a listing",
+                listing_kind("https://uae.dubizzle.com/en/") == "home")
+
+    # Property front end, 2026-12-03: a no-results search has no pagination
+    # block in its payload, only this sentence. Minimal page, not a capture.
+    prop_empty = ('<html><head><link href="https://static.dubizzle.com/a.css">'
+                  '<script src="https://static.dubizzle.com/b.js"></script></head>'
+                  '<body><script id="__NEXT_DATA__" type="application/json">'
+                  '{"props":{"pageProps":{}}}</script><div>Currently there are no '
+                  'properties matching your search criteria. Please edit filters '
+                  'to modify your search.</div></body></html>')
+    ok &= check("the property no-results sentence is recognised",
+                is_no_results(prop_empty))
+    for u in ("https://uae.dubizzle.com/property-for-rent/apartments-for-rent/",
+              "https://uae.dubizzle.com/en/property-for-rent/apartments-for-rent/"):
+        ok &= check("and classifies as empty, not shell, for %s" % u,
+                    page_flow.classify(prop_empty, 200, u) == "empty")
+
     ok &= check("page 1's own next-link agrees with the convention, which is "
                 "what makes the pages independently addressable",
                 page_flow.pagination_is_addressable(
