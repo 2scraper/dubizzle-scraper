@@ -274,7 +274,9 @@ _ga _gl mc_cid mc_eid ref referrer
 
 def _path_parts(url: str) -> List[str]:
     parts = [p for p in urlsplit(url or "").path.split("/") if p]
-    if parts and parts[0].lower() == "ar":
+    # Any locale prefix, not only /ar: the site's own canonical links on
+    # property pages are /en/..., and an unstripped "en" is not a vertical.
+    if parts and parts[0].lower() in LOCALES:
         parts = parts[1:]
     return parts
 
@@ -859,6 +861,10 @@ def detect_bot_challenge(html: Optional[str], url: str = "") -> Optional[str]:
 NO_RESULTS_MARKERS = (
     "We couldn\u2019t find any results matching your criteria",
     "We couldn't find any results matching your criteria",
+    # Property front end, seen 2026-12-03 on an empty apartments search;
+    # its __NEXT_DATA__ has no pagination block, so this sentence is the only
+    # signal. Matched without the "Please edit filters" tail.
+    "Currently there are no properties matching your search criteria",
 )
 
 
