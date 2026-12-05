@@ -3463,6 +3463,11 @@ class _FakeDriver(_AnyCall):
     def find_elements(self, *a):
         return []
 
+    def execute_script(self, js, *a):
+        # Nothing to report, as from a driver that cannot answer: the
+        # engine's navigation probe reads that as "no error".
+        return None
+
 
 def _fake_session(name, mod, html, url, status=200, fail=None):
     if name == "selenium_scraper":
@@ -3709,6 +3714,125 @@ def test_a_browser_that_closes_mid_run(skips):
     return ok
 
 
+def _run_dead_first_page(mod, pages, tmp):
+    """Playwright's scrape() with page 1 failing to load, as through a dead
+    proxy: goto raises net::ERR_PROXY_CONNECTION_FAILED and the tab, left on
+    Chrome's error page, raises "Execution context was destroyed" from any
+    DOM query — measured 2026-12-05 with --proxy http://127.0.0.1:1. Returns
+    (exit code or the exception that escaped, number of navigations)."""
+    html, url, _ = fx("motors_p1")
+    navs = [0]
+
+    class Page(_AnyCall):
+        def __init__(self):
+            self.url = url
+
+        def goto(self, target, **kw):
+            navs[0] += 1
+            raise mod.PWError("Page.goto: net::ERR_PROXY_CONNECTION_FAILED "
+                              "at " + target)
+
+        def content(self):
+            return "<html><head></head><body></body></html>"
+
+        def query_selector_all(self, selector):
+            raise mod.PWError("Page.query_selector_all: Execution context "
+                              "was destroyed, most likely because of a "
+                              "navigation")
+
+    class Session(_FakeSession):
+        def __init__(self, *a, **kw):
+            super().__init__()
+            self.page, self.remote = Page(), False
+
+        def relaunch(self):
+            pass
+
+    saved = (mod.sync_playwright, mod._BrowserSession)
+    argv = sys.argv
+    try:
+        mod.sync_playwright = lambda: _FakePlaywright()
+        mod._BrowserSession = Session
+        sys.argv = ["x", "--url", url, "--pages", str(pages),
+                    "--out", os.path.join(tmp, "o"),
+                    "--retries", "1", "--retry-delay", "0", "--delay", "0"]
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            args = mod.parse_args()
+            try:
+                return mod.scrape(args), navs[0]
+            except Exception as e:  # noqa: BLE001 — the crash IS the finding
+                return "raised %s" % type(e).__name__, navs[0]
+    finally:
+        sys.argv = argv
+        mod.sync_playwright, mod._BrowserSession = saved
+
+
+def test_a_first_page_that_never_loads(skips):
+    """Page 1 not loading (a dead proxy) is exit 5 in every engine. Under
+    Playwright the run went on to plan pages 2..N from Chrome's error page
+    and escaped as a traceback, exit 1 (#26); pyppeteer and Selenium already
+    stopped there."""
+    group("a first page that never loads")
+    ok = True
+    try:
+        import playwright_scraper as mod
+    except ImportError as e:
+        skips.append("first page never loads (%s)" % e)
+        return ok
+    for pages in (1, 2):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, navs = _run_dead_first_page(mod, pages, tmp)
+            ok &= check("playwright, --pages %d, page 1 dead: exit 5 (got %s)"
+                        % (pages, rc), rc == 5)
+            ok &= check("playwright, --pages %d, page 1 dead: page 2 is not "
+                        "fetched (%d navigation(s))" % (pages, navs),
+                        navs == 1)
+    return ok
+
+
+def test_a_proxy_that_refuses_selenium(skips):
+    """A proxy answering 407 to the credentials Selenium had to strip leaves
+    Chrome on its own error page while get() returns quietly. That is a load
+    that never reached the site — exit 5 — not the site refusing (exit 3,
+    "find a UAE exit"), which is what it was reported as (#27)."""
+    group("a proxy that refuses Selenium is not a site block")
+    ok = True
+    nav = page_flow.navigation_error
+    ok &= check("navigation_error: HTTP 407 names the proxy",
+                "407" in nav("chrome-error://chromewebdata/", 407))
+    ok &= check("navigation_error: a chrome-error:// page is a failed load",
+                bool(nav("chrome-error://chromewebdata/", None)))
+    ok &= check("navigation_error: a served page is not an error",
+                nav("https://uae.dubizzle.com/motors/used-cars/", 200) == "")
+    ok &= check("navigation_error: a site's own 403 is left to the classifier",
+                nav("https://uae.dubizzle.com/motors/used-cars/", 403) == "")
+    ok &= check("navigation_error: nothing known is not an error",
+                nav(None, None) == "")
+    try:
+        import selenium_scraper as mod
+    except ImportError as e:
+        skips.append("selenium proxy refusal (%s)" % e)
+        return ok
+    url = "https://uae.dubizzle.com/motors/used-cars/"
+    blank = "<html><head></head><body></body></html>"
+    outcome, error = _drive_fetch("selenium_scraper", mod, blank, url, patches={
+        (_FakeDriver, "execute_script"):
+            lambda self, js, *a: (["chrome-error://chromewebdata/", 407]
+                                  if "getEntriesByType('navigation')" in js
+                                  else None)})
+    ok &= check("selenium, proxy 407: load_failed, not blocked (%r)"
+                % (error or getattr(outcome, "blocked_by", None)),
+                error is None and outcome.load_failed
+                and outcome.blocked_by is None
+                and page_flow.failure_reason(outcome) == "page_load_timeout")
+    outcome, error = _drive_fetch("selenium_scraper", mod, blank, url, patches={
+        (_FakeDriver, "execute_script"):
+            lambda self, js, *a: (_ for _ in ()).throw(RuntimeError("probe"))})
+    ok &= check("selenium: a probe that fails does not end the run (%r)"
+                % error, error is None and not outcome.load_failed)
+    return ok
+
+
 def test_writes_are_atomic():
     """A failed write must leave the previous good file whole, and a
     successful one must not leave a 0600 file or a stray temp file."""
@@ -3802,6 +3926,8 @@ def main() -> int:
     ok &= test_engine_fetch_paths(skips)
     ok &= test_browser_gone_classifier()
     ok &= test_a_browser_that_closes_mid_run(skips)
+    ok &= test_a_first_page_that_never_loads(skips)
+    ok &= test_a_proxy_that_refuses_selenium(skips)
 
     print()
     if _failures:

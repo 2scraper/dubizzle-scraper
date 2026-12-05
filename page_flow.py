@@ -304,6 +304,33 @@ BROWSER_GONE_MARKERS = (
 )
 
 
+def navigation_error(location_href: Optional[str],
+                     response_status: Optional[int]) -> str:
+    """Why a navigation that "succeeded" never reached the site, or "".
+
+    Selenium's `driver.get()` returns without raising when Chrome lands on
+    its own error page, and `driver.current_url` still reports the URL that
+    was asked for. Behind a proxy that wants credentials Selenium cannot send
+    (it strips them), the proxy answers 407, Chrome shows nothing, and the
+    engine was left judging a 39-byte `<html><head></head><body></body></html>`
+    — which it reported as the SITE refusing (exit 3), with advice to find a
+    UAE exit. The site was never contacted. Measured 2026-12-05 with a local
+    proxy that answers 407 to everything: `location.href` was
+    `chrome-error://chromewebdata/` and the navigation entry's
+    `responseStatus` was 407, while `current_url` named the dubizzle page.
+
+    Takes what the page itself reports (`location.href`, and the
+    `responseStatus` of its navigation timing entry), so it is a pure
+    function the offline suite can check without a browser.
+    """
+    if response_status == 407:
+        return ("the proxy refused the request with HTTP 407 (Proxy "
+                "Authentication Required)")
+    if (location_href or "").startswith("chrome-error://"):
+        return "the browser showed its own error page (chrome-error://)"
+    return ""
+
+
 def browser_gone(exc) -> bool:
     """True when `exc` means the browser itself is gone, not a busy page.
 
