@@ -503,7 +503,9 @@ suite, which asserts it against the same fixtures and the same shared
   chromedriver's `debuggerAddress` takes a bare `host:port` with nowhere to
   put a password. It is not a generic "connect to CDP" option.
 * **Selenium's `--proxy-server` cannot authenticate at all.** Credentials are
-  stripped and a warning is printed. See the whitelist recipe below, which
+  stripped and a warning is printed; a proxy that then refuses the request
+  (HTTP 407) ends the run as a failed load, exit 5, not as a site block.
+  See the whitelist recipe below, which
   makes a proxy work in Selenium anyway.
 * **pyppeteer is effectively unmaintained** and its own README points at
   Playwright. It is here for parity, not because it is a good idea. It also

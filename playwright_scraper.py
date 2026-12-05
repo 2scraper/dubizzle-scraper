@@ -1338,86 +1338,94 @@ def scrape(args) -> int:
             if not first.ok:
                 stop_reason = page_flow.failure_reason(first)
                 blocked = first.blocked_by is not None
-            seen_keys.update(p.sku for p in first.products if p.sku is not None)
-            planned = _plan_page_urls(session.page, args, first.final_url)
-
-            if args.pages > 1 and concurrency > 1 and planned is None:
-                logger.warning("--concurrency %d requested, but this "
-                               "listing's pagination cannot be addressed "
-                               "independently (see above) — falling back to "
-                               "one page at a time.", concurrency)
-                concurrency = 1
-
-            if args.pages > 1 and concurrency > 1:
-                # Close the page-1 browser before starting workers: it has
-                # done its job, and holding it open would cost one more
-                # browser than asked for.
-                session.close()
-                specs = [(n, planned[n - 2]) for n in range(2, args.pages + 1)]
-                logger.info("Fetching pages 2-%d across %d workers%s.",
-                            args.pages, concurrency,
-                            f" over {len(pool)} exit(s)" if pool else "")
-                rest, unattempted, exhausted = _fetch_pages_concurrently(
-                    args, pool, specs, concurrency)
-                outcomes.extend(rest)
-
-                failed = [o for o in rest if not o.ok]
-                if failed:
-                    worst = min(failed, key=lambda o: o.page_num)
-                    stop_reason = page_flow.failure_reason(worst)
-                    blocked = any(o.blocked_by for o in rest)
-                elif exhausted:
-                    stop_reason = "no_new_products"
-                elif unattempted:
-                    # Should not happen without a failure or exhaustion,
-                    # but say so rather than reporting a complete run.
-                    stop_reason = "pages_unattempted"
-                session = None  # already closed
             else:
-                url = (planned[0] if planned else
-                       _next_url_from_page(session.page, args, 1))
-                for page_num in range(2, args.pages + 1):
-                    # A new exit per page is what actually spreads a run's
-                    # volume, and it costs a browser relaunch: carrying the
-                    # session across exits would defeat the point.
-                    if pool and pool.rotates_per_page():
-                        pool.advance(f"per-page rotation, page {page_num}")
-                        session.relaunch()
+                # Only a page 1 that was actually read can plan pages 2..N.
+                # After a failed load the tab holds Chrome's error page, often
+                # still navigating, and asking it for next-page links raised
+                # 'Execution context was destroyed' — a traceback and exit 1
+                # where a dead proxy is documented as exit 5. pyppeteer and
+                # Selenium already stop here (their `elif`); this is the same
+                # rule. Without it, --pages N also went on to fetch page 2.
+                seen_keys.update(p.sku for p in first.products if p.sku is not None)
+                planned = _plan_page_urls(session.page, args, first.final_url)
 
-                    outcome = _fetch_one_page(session, args, pool, page_num, url)
-                    outcomes.append(outcome)
-                    if not outcome.ok:
-                        stop_reason = page_flow.failure_reason(outcome)
-                        blocked = outcome.blocked_by is not None
-                        break
+                if args.pages > 1 and concurrency > 1 and planned is None:
+                    logger.warning("--concurrency %d requested, but this "
+                                   "listing's pagination cannot be addressed "
+                                   "independently (see above) — falling back to "
+                                   "one page at a time.", concurrency)
+                    concurrency = 1
 
-                    # Whether this page contributed anything not already
-                    # seen. Kept as a running check because the condition is
-                    # inherently sequential — "new" only means anything
-                    # relative to the pages before it. The authoritative
-                    # dedupe happens once, after the loop, in page order.
-                    fresh_count = sum(1 for p in outcome.products
-                                      if p.sku is None or p.sku not in seen_keys)
-                    seen_keys.update(p.sku for p in outcome.products
-                                     if p.sku is not None)
+                if args.pages > 1 and concurrency > 1:
+                    # Close the page-1 browser before starting workers: it has
+                    # done its job, and holding it open would cost one more
+                    # browser than asked for.
+                    session.close()
+                    specs = [(n, planned[n - 2]) for n in range(2, args.pages + 1)]
+                    logger.info("Fetching pages 2-%d across %d workers%s.",
+                                args.pages, concurrency,
+                                f" over {len(pool)} exit(s)" if pool else "")
+                    rest, unattempted, exhausted = _fetch_pages_concurrently(
+                        args, pool, specs, concurrency)
+                    outcomes.extend(rest)
 
-                    # A page past the first that contributes nothing new
-                    # means the end of the results — or that pagination is
-                    # looping back on itself. Either way there is nothing
-                    # further to fetch, and this is the honest terminating
-                    # condition: a property of the DATA, not of a CSS
-                    # selector that may have been renamed.
-                    if not fresh_count:
-                        logger.info("Page %d added no rows not already seen "
-                                    "— treating that as the end of the "
-                                    "listing.", page_num)
+                    failed = [o for o in rest if not o.ok]
+                    if failed:
+                        worst = min(failed, key=lambda o: o.page_num)
+                        stop_reason = page_flow.failure_reason(worst)
+                        blocked = any(o.blocked_by for o in rest)
+                    elif exhausted:
                         stop_reason = "no_new_products"
-                        break
+                    elif unattempted:
+                        # Should not happen without a failure or exhaustion,
+                        # but say so rather than reporting a complete run.
+                        stop_reason = "pages_unattempted"
+                    session = None  # already closed
+                else:
+                    url = (planned[0] if planned else
+                           _next_url_from_page(session.page, args, 1))
+                    for page_num in range(2, args.pages + 1):
+                        # A new exit per page is what actually spreads a run's
+                        # volume, and it costs a browser relaunch: carrying the
+                        # session across exits would defeat the point.
+                        if pool and pool.rotates_per_page():
+                            pool.advance(f"per-page rotation, page {page_num}")
+                            session.relaunch()
 
-                    if page_num < args.pages:
-                        url = (planned[page_num - 1] if planned else
-                               _next_url_from_page(session.page, args, page_num))
-                        time.sleep(args.delay)
+                        outcome = _fetch_one_page(session, args, pool, page_num, url)
+                        outcomes.append(outcome)
+                        if not outcome.ok:
+                            stop_reason = page_flow.failure_reason(outcome)
+                            blocked = outcome.blocked_by is not None
+                            break
+
+                        # Whether this page contributed anything not already
+                        # seen. Kept as a running check because the condition is
+                        # inherently sequential — "new" only means anything
+                        # relative to the pages before it. The authoritative
+                        # dedupe happens once, after the loop, in page order.
+                        fresh_count = sum(1 for p in outcome.products
+                                          if p.sku is None or p.sku not in seen_keys)
+                        seen_keys.update(p.sku for p in outcome.products
+                                         if p.sku is not None)
+
+                        # A page past the first that contributes nothing new
+                        # means the end of the results — or that pagination is
+                        # looping back on itself. Either way there is nothing
+                        # further to fetch, and this is the honest terminating
+                        # condition: a property of the DATA, not of a CSS
+                        # selector that may have been renamed.
+                        if not fresh_count:
+                            logger.info("Page %d added no rows not already seen "
+                                        "— treating that as the end of the "
+                                        "listing.", page_num)
+                            stop_reason = "no_new_products"
+                            break
+
+                        if page_num < args.pages:
+                            url = (planned[page_num - 1] if planned else
+                                   _next_url_from_page(session.page, args, page_num))
+                            time.sleep(args.delay)
         except PWError as e:
             # Between pages (planning pages 2..N, reading the next link): the
             # pages already read are kept and the run is partial, not a crash.

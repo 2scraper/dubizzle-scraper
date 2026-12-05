@@ -485,6 +485,25 @@ def handle_captcha_if_present(session, args, budget=None) -> bool:
     return True
 
 
+_NAVIGATION_PROBE_JS = (
+    "const n = performance.getEntriesByType('navigation')[0];"
+    "return [location.href, n ? n.responseStatus : null];")
+
+
+def _navigation_error(driver) -> str:
+    """page_flow.navigation_error() for what this tab reports, or "".
+
+    A probe that itself fails says nothing about the page, so it is read as
+    "no error" and the usual classification decides.
+    """
+    try:
+        href, status = driver.execute_script(_NAVIGATION_PROBE_JS)
+    except Exception:  # noqa: BLE001 - a failed probe must not end the run
+        return ""
+    return page_flow.navigation_error(
+        href, status if isinstance(status, int) else None)
+
+
 def _fetch_one_page(session, args, pool, page_num: int, url: str) -> PageOutcome:
     """Fetch and parse one page. Mirrors playwright_scraper._fetch_one_page.
 
@@ -527,6 +546,22 @@ def _fetch_one_page(session, args, pool, page_num: int, url: str) -> PageOutcome
         for attempt in range(1, args.retries + 1):
             try:
                 session.driver.get(url)
+                # get() also returns quietly when Chrome lands on its own
+                # error page — a proxy answering 407 to the credentials this
+                # engine had to strip is the known case. That is a load that
+                # never reached the site (exit 5), not the site refusing
+                # (exit 3); see page_flow.navigation_error.
+                nav_error = _navigation_error(session.driver)
+                if nav_error:
+                    logger.warning("Loading %s did not reach the site: %s.%s",
+                                   url, nav_error,
+                                   " This engine sends no proxy credentials "
+                                   "(they were stripped), so a proxy that "
+                                   "needs them refuses every request; use "
+                                   "IP-whitelist mode or another engine."
+                                   if "407" in nav_error else "")
+                    load_failed, exit_failed = True, nav_error
+                    break  # same page again through the same exit cannot help
                 load_failed = False
                 break
             except (TimeoutException, WebDriverException) as e:
